@@ -14,6 +14,44 @@ function array_any(array $arr, callable $callable) {
 class WealthsimpleAPI extends WealthsimpleAPIBase
 {
     protected static function getGraphQLQuery(string $query_name): string {
+        if ($query_name === 'FetchOptionExpirationDates') {
+            return 'query FetchOptionExpirationDates($securityId: ID!, $minDate: Date!, $maxDate: Date!) { security(id: $securityId) { id optionExpirationDates(minDate: $minDate, maxDate: $maxDate) { expirations { date settlementTime __typename } __typename } __typename } }';
+        }
+        if ($query_name === 'FetchTwoSidedOptionChain' || $query_name === 'FetchOptionChain') {
+            $single = $query_name === 'FetchOptionChain';
+            $option_type_variable = $single ? ', $optionType: OptionType!' : '';
+            $option_type_argument = $single ? 'optionType: $optionType' : '';
+            $chain = $single ? 'optionChain' : 'twoSidedOptionChain';
+            $node = $single ? '...OptionChainSecurity __typename' : 'strikePrice call { ...OptionChainSecurity __typename } put { ...OptionChainSecurity __typename } __typename';
+            return 'query ' . $query_name . '($id: ID!, $expiryDate: Date!' . $option_type_variable . ', $settlementTime: SettlementTime, $realTimeQuote: Boolean, $cursor: String, $first: Int, $includeGreeks: Boolean!, $includeQuotes: Boolean = true, $workspaceId: ID) {
+                security(id: $id) {
+                    id nextEarnings { id announcementDate reportingTime periodEnding __typename }
+                    ' . $chain . '(expiryDate: $expiryDate ' . $option_type_argument . ' settlementTime: $settlementTime realTimeQuote: $realTimeQuote workspaceId: $workspaceId first: $first after: $cursor) {
+                        edges { node { ' . $node . ' } __typename }
+                        pageInfo { hasNextPage endCursor __typename } __typename
+                    } __typename
+                }
+            }
+            fragment OptionChainSecurity on Security {
+                id ...OptionDetailsSummary
+                quoteV2(currency: null, workspaceId: $workspaceId) @include(if: $includeQuotes) { ...SecurityQuoteV2 __typename }
+                nextEarnings { ...EarningsEvent __typename }
+                earningsHistory { ...EarningsEvent __typename } __typename
+            }
+            fragment OptionDetailsSummary on Security {
+                optionDetails { strikePrice optionType settlementTime greekSymbols @include(if: $includeGreeks) { ...OptionGreekSymbols __typename } __typename } __typename
+            }
+            fragment OptionGreekSymbols on OptionGreekSymbols { id rho vega delta theta gamma impliedVolatility calculationTime __typename }
+            fragment SecurityQuoteV2 on UnifiedQuote { ...StreamedSecurityQuoteV2 previousBaseline __typename }
+            fragment StreamedSecurityQuoteV2 on UnifiedQuote {
+                __typename securityId ask bid currency price sessionPrice quotedAsOf
+                ... on EquityQuote { marketStatus askSize bidSize close high last lastSize low open mid volume: vol referenceClose __typename }
+                ... on OptionQuote { marketStatus askSize bidSize close high last lastSize low open mid volume: vol breakEven inTheMoney liquidityStatus openInterest underlyingSpot underlyingSpotAt __typename }
+                ... on FutureQuote { marketStatus askSize bidSize close high last lastSize low open mid volume: vol openInterest settlementPrice __typename }
+                ... on PerpetualFutureQuote { perpOpenInterest: openInterest volume: vol settlementMark { assetPrice __typename } __typename }
+            }
+            fragment EarningsEvent on EarningsEvent { id announcementDate reportingTime periodEnding confirmed currency epsActual epsEstimated epsResult epsSurprisePercent revenueActual revenueEstimated revenueResult revenueSurprisePercent fiscalPeriod fiscalYear __typename }';
+        }
         switch ($query_name) {
         case 'FetchAllAccountFinancials': return "query FetchAllAccountFinancials(\$identityId: ID!, \$startDate: Date, \$pageSize: Int = 25, \$cursor: String) {\n  identity(id: \$identityId) {\n    id\n    ...AllAccountFinancials\n    __typename\n  }\n}\n\nfragment AllAccountFinancials on Identity {\n  accounts(filter: {}, first: \$pageSize, after: \$cursor) {\n    pageInfo {\n      hasNextPage\n      endCursor\n      __typename\n    }\n    edges {\n      cursor\n      node {\n        ...AccountWithFinancials\n        __typename\n      }\n      __typename\n    }\n    __typename\n  }\n  __typename\n}\n\nfragment AccountWithFinancials on Account {\n  ...AccountWithLink\n  ...AccountFinancials\n  __typename\n}\n\nfragment AccountWithLink on Account {\n  ...Account\n  linkedAccount {\n    ...Account\n    __typename\n  }\n  __typename\n}\n\nfragment Account on Account {\n  ...AccountCore\n  custodianAccounts {\n    ...CustodianAccount\n    __typename\n  }\n  __typename\n}\n\nfragment AccountCore on Account {\n  id\n  archivedAt\n  branch\n  closedAt\n  createdAt\n  cacheExpiredAt\n  currency\n  requiredIdentityVerification\n  unifiedAccountType\n  supportedCurrencies\n  nickname\n  status\n  accountOwnerConfiguration\n  accountFeatures {\n    ...AccountFeature\n    __typename\n  }\n  accountOwners {\n    ...AccountOwner\n    __typename\n  }\n  type\n  __typename\n}\n\nfragment AccountFeature on AccountFeature {\n  name\n  enabled\n  __typename\n}\n\nfragment AccountOwner on AccountOwner {\n  accountId\n  identityId\n  accountNickname\n  clientCanonicalId\n  accountOpeningAgreementsSigned\n  name\n  email\n  ownershipType\n  activeInvitation {\n    ...AccountOwnerInvitation\n    __typename\n  }\n  sentInvitations {\n    ...AccountOwnerInvitation\n    __typename\n  }\n  __typename\n}\n\nfragment AccountOwnerInvitation on AccountOwnerInvitation {\n  id\n  createdAt\n  inviteeName\n  inviteeEmail\n  inviterName\n  inviterEmail\n  updatedAt\n  sentAt\n  status\n  __typename\n}\n\nfragment CustodianAccount on CustodianAccount {\n  id\n  branch\n  custodian\n  status\n  updatedAt\n  __typename\n}\n\nfragment AccountFinancials on Account {\n  id\n  custodianAccounts {\n    id\n    branch\n    financials {\n      current {\n        ...CustodianAccountCurrentFinancialValues\n        __typename\n      }\n      __typename\n    }\n    __typename\n  }\n  financials {\n    currentCombined {\n      id\n      ...AccountCurrentFinancials\n      __typename\n    }\n    __typename\n  }\n  __typename\n}\n\nfragment CustodianAccountCurrentFinancialValues on CustodianAccountCurrentFinancialValues {\n  deposits {\n    ...Money\n    __typename\n  }\n  earnings {\n    ...Money\n    __typename\n  }\n  netDeposits {\n    ...Money\n    __typename\n  }\n  netLiquidationValue {\n    ...Money\n    __typename\n  }\n  withdrawals {\n    ...Money\n    __typename\n  }\n  __typename\n}\n\nfragment Money on Money {\n  amount\n  cents\n  currency\n  __typename\n}\n\nfragment AccountCurrentFinancials on AccountCurrentFinancials {\n  id\n  netLiquidationValue {\n    ...Money\n    __typename\n  }\n  netDeposits {\n    ...Money\n    __typename\n  }\n  simpleReturns(referenceDate: \$startDate) {\n    ...SimpleReturns\n    __typename\n  }\n  totalDeposits {\n    ...Money\n    __typename\n  }\n  totalWithdrawals {\n    ...Money\n    __typename\n  }\n  __typename\n}\n\nfragment SimpleReturns on SimpleReturns {\n  amount {\n    ...Money\n    __typename\n  }\n  asOf\n  rate\n  referenceDate\n  __typename\n}";
         case 'FetchAccountFinancials': return "query FetchAccountFinancials(\$ids: [String!]!, \$startDate: Date, \$currency: Currency) {\n  accounts(ids: \$ids) {\n id\n ...AccountFinancials\n __typename\n  }\n}\n\nfragment AccountFinancials on Account {\n  id\n  custodianAccounts {\n id\n branch\n financials {\n current {\n ...CustodianAccountCurrentFinancialValues\n __typename\n }\n __typename\n }\n __typename\n  }\n  financials {\n currentCombined(currency: \$currency) {\n   id\n   ...AccountCurrentFinancials\n   __typename\n }\n __typename\n  }\n  __typename\n}\n\nfragment CustodianAccountCurrentFinancialValues on CustodianAccountCurrentFinancialValues {\n  deposits {\n ...Money\n __typename\n  }\n  earnings {\n ...Money\n __typename\n  }\n  netDeposits {\n ...Money\n __typename\n  }\n  netLiquidationValue {\n ...Money\n __typename\n  }\n  withdrawals {\n ...Money\n __typename\n  }\n  __typename\n}\n\nfragment Money on Money {\n  amount\n  cents\n  currency\n  __typename\n}\n\nfragment AccountCurrentFinancials on AccountCurrentFinancials {\n  id\n  netLiquidationValueV2 {\n ...Money\n __typename\n  }\n  netDeposits: netDepositsV2 {\n ...Money\n __typename\n  }\n  simpleReturns(referenceDate: \$startDate) {\n ...SimpleReturns\n __typename\n  }\n  totalDeposits: totalDepositsV2 {\n ...Money\n __typename\n  }\n  totalWithdrawals: totalWithdrawalsV2 {\n ...Money\n __typename\n  }\n  __typename\n}\n\nfragment SimpleReturns on SimpleReturns {\n  amount {\n ...Money\n __typename\n  }\n  asOf\n  rate\n  referenceDate\n  __typename\n}";
@@ -741,15 +779,51 @@ class WealthsimpleAPI extends WealthsimpleAPIBase
         );
     }
 
+    /** Fetch option expirations, defaulting to today and three calendar years ahead in Eastern time. */
+    public function getOptionExpirationDates(string $security_id, ?string $min_date = NULL, ?string $max_date = NULL): array {
+        $today = new \DateTimeImmutable('now', new \DateTimeZone('America/New_York'));
+        $day = $today->format('m-d') === '02-29' ? 28 : (int) $today->format('j');
+        $max = $today->setDate((int) $today->format('Y') + 3, (int) $today->format('n'), $day);
+        return $this->doGraphQLQuery(
+            'FetchOptionExpirationDates',
+            [
+                'securityId' => $security_id,
+                'minDate' => $min_date ?? $today->format('Y-m-d'),
+                'maxDate' => $max_date ?? $max->format('Y-m-d'),
+            ],
+            'security.optionExpirationDates.expirations',
+            'array',
+        );
+    }
+
+    public function getTwoSidedOptionChain(string $security_id, string $expiry_date, ?string $settlement_time = 'PM', bool $real_time_quote = TRUE, bool $include_greeks = TRUE, bool $include_quotes = TRUE, ?int $first = NULL, bool $load_all = TRUE): array {
+        $variables = ['id' => $security_id, 'expiryDate' => $expiry_date, 'realTimeQuote' => $real_time_quote, 'includeGreeks' => $include_greeks, 'includeQuotes' => $include_quotes];
+        if ($settlement_time !== NULL) {
+            $variables['settlementTime'] = $settlement_time;
+        }
+        if ($first !== NULL) {
+            $variables['first'] = $first;
+        }
+        return $this->doGraphQLQuery('FetchTwoSidedOptionChain', $variables, 'security.twoSidedOptionChain.edges', 'array', NULL, $load_all);
+    }
+
+    public function getOptionChain(string $security_id, string $expiry_date, string $option_type, ?string $settlement_time = 'PM', bool $real_time_quote = TRUE, bool $include_greeks = TRUE, bool $include_quotes = TRUE, ?int $first = NULL, bool $load_all = TRUE): array {
+        $variables = ['id' => $security_id, 'expiryDate' => $expiry_date, 'optionType' => $option_type, 'realTimeQuote' => $real_time_quote, 'includeGreeks' => $include_greeks, 'includeQuotes' => $include_quotes];
+        if ($settlement_time !== NULL) {
+            $variables['settlementTime'] = $settlement_time;
+        }
+        if ($first !== NULL) {
+            $variables['first'] = $first;
+        }
+        return $this->doGraphQLQuery('FetchOptionChain', $variables, 'security.optionChain.edges', 'array', NULL, $load_all);
+    }
+
     /**
      * Get declared dividend details for a security.
      *
-     * @param string $security_id     Wealthsimple security ID
-     * @param string|null $currency   Currency for the yield figure (optional)
-     *
-     * @return object Security object containing events (exDividendDate, payableDate, recordDate),
-     *                yield, and dividendFrequency. Note that events is an empty list until the
-     *                issuer announces the next dividend.
+     * @param string $security_id Wealthsimple security ID
+     * @param string|null $currency Currency for the yield figure (optional)
+     * @return object Security details and dividend events.
      * @throws WSApiException
      */
     public function getSecurityDividendDetails(string $security_id, ?string $currency = null): object {
