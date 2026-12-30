@@ -178,11 +178,12 @@ class WealthsimpleAPI extends WealthsimpleAPIBase
         );
 
         $balances = [];
+        $symbol_lookup = $this->memoizedSymbolLookup();
         foreach ($accounts[0]->custodianAccounts as $ca) {
             foreach ($ca->financials->balance as $bal) {
                 $security = $bal->securityId;
                 if ($security !== 'sec-c-cad' && $security !== 'sec-c-usd') {
-                    $security = $this->securityIdToSymbol($security);
+                    $security = $symbol_lookup($security);
                 }
                 $balances[$security] = $bal->quantity;
             }
@@ -341,11 +342,19 @@ class WealthsimpleAPI extends WealthsimpleAPIBase
             $filter_fn,
             $load_all_pages
         );
-        array_walk($activities, fn($act) => $this->_activityAddDescription($act));
+        $symbol_lookup = $this->memoizedSymbolLookup();
+        array_walk($activities, fn($act) => $this->_activityAddDescription($act, $symbol_lookup));
         return $activities;
     }
 
-    private function _activityAddDescription(&$act) {
+    private function memoizedSymbolLookup(): callable {
+        $symbols = [];
+        return function (string $security_id) use (&$symbols): string {
+            return $symbols[$security_id] ??= $this->securityIdToSymbol($security_id);
+        };
+    }
+
+    private function _activityAddDescription(&$act, callable $symbol_lookup) {
         $act->description = "$act->type: $act->subType";
         if ($act->type === 'INTERNAL_TRANSFER' || $act->type === 'ASSET_MOVEMENT') {
             $accounts = $this->getAccounts(FALSE);
@@ -362,11 +371,11 @@ class WealthsimpleAPI extends WealthsimpleAPIBase
             $act->description = $act->subType === 'DESTINATION' ? "Transfer in" : "Transfer out";
         } elseif ($act->type === 'CRYPTO_STAKING_ACTION') {
             $action = $act->subType === "STAKE" ? 'stake' : 'unstake';
-            $security = $this->securityIdToSymbol($act->securityId);
+            $security = $symbol_lookup($act->securityId);
             $act->description = "Crypto $action: " . ((float) $act->assetQuantity) . " x $security";
         } elseif ($act->type === 'CRYPTO_TRANSFER') {
             $action = $act->subType === "TRANSFER_OUT" ? 'sent' : 'received';
-            $security = $this->securityIdToSymbol($act->securityId);
+            $security = $symbol_lookup($act->securityId);
             $act->description = "Crypto $action: " . ((float) $act->assetQuantity) . " x $security";
         } elseif (in_array($act->type, ['DIY_BUY', 'DIY_SELL', 'MANAGED_BUY', 'MANAGED_SELL', 'CRYPTO_BUY', 'CRYPTO_SELL', 'NEW_ISSUE_BUY'])) {
             if (string_contains($act->type, 'MANAGED')) {
@@ -380,7 +389,7 @@ class WealthsimpleAPI extends WealthsimpleAPIBase
                 }
             }
             $action = string_contains($act->type, '_BUY') ? 'buy' : 'sell';
-            $security = $this->securityIdToSymbol($act->securityId);
+            $security = $symbol_lookup($act->securityId);
             if (empty($act->assetQuantity)) {
                 $act->description = "$verb: $action TBD";
             } else {
@@ -432,10 +441,10 @@ class WealthsimpleAPI extends WealthsimpleAPIBase
                 $act->description = "Interest";
             }
         } elseif ($act->type === 'DIVIDEND') {
-            $security = $this->securityIdToSymbol($act->securityId);
+            $security = $symbol_lookup($act->securityId);
             $act->description = "Dividend: $security";
         } elseif ($act->type === 'STOCK_DIVIDEND') {
-            $security = $this->securityIdToSymbol($act->securityId);
+            $security = $symbol_lookup($act->securityId);
             $act->description = "Stock Dividend: $security";
         } elseif ($act->type === 'FUNDS_CONVERSION') {
             $act->description = "Funds converted: $act->currency from " . ($act->currency === 'CAD' ? 'USD' : 'CAD');
